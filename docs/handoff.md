@@ -343,12 +343,14 @@ npx tsc --noEmit     # 0 错误
 ## B-9. 已知问题 / 遗留
 
 1. **闸门5 未取证**（上表），需要真显卡复测；降级开关见 B-6。
-2. **Git 未安装**：与 A 一样，本机 `git` 不可用（`git : 无法将“git”项识别为 cmdlet`），
-   **未能执行** `git add . && git commit && git push`。交付以工作区文件 + 本交接单为准，装好 Git 后执行：
-   ```bash
-   cd colony-twin
-   git add . && git commit -m "feat(B): 全息着色器+后处理+粒子系统 [闸门: 6/7通过，5待真机复测]"
-   ```
+2. **Git 提交完成、push 被凭据拦住**：本机没有 `git`，我用便携版 MinGit 完成了提交：
+   - 工具路径：`%TEMP%\gitportable-3bbfcb\cmd\git.exe`（MinGit 2.56.1 portable，解压即用、不写系统 PATH）
+   - 提交：`1c9ad9a feat(B): 全息着色器+后处理+粒子系统+光照 [闸门: 6/7通过, 5待真机复测]`，11 files changed / 1145 insertions
+   - `git status -sb` → `## master...origin/master [ahead 1]`
+   - push 结果：**失败**，`fatal: could not read Username for 'https://github.com': terminal prompts disabled`
+     （本机无 credential helper、环境无 GitHub Token）
+   - **需要做的事**：在有 GitHub 凭据的机器上 `cd colony-twin && git push origin master`；
+     本地提交已就绪，不要重复 `git add` 重新造提交。
 3. **L0 的粒子流有一半被星球挡住**（锚点环半径 5.75，绕球面走），观感上是「星球两侧的能量喷流」而不是「环绕光带」。
    想改成环绕就把 `ParticleFlow.tsx` 里 PLANET 分支的 `liftAmount` 调大、`radius` 调到 6.5。
 4. **移动端只做了「窄屏」判定**（`innerWidth < 768`），没做 WebGL 能力探测；低端安卓建议再按 `gl.capabilities.maxTextureSize` 或 `devicePixelRatio` 降一档。
