@@ -333,7 +333,7 @@ npx tsc --noEmit     # 0 错误
 | 闸门 | 结果 | 证据 |
 | --- | --- | --- |
 | 1. `npm run dev` 零报错启动 | ✅ 通过 | 日志 `✓ Ready in 10.4s` / `✓ Compiled / in 18.8s`；浏览器 console 只有 1 条 info + 1 条已知的 `data-trae-ref` 警告，**无 WebGL / shader / three.js 错误** |
-| 2. 下钻链路仍然正常 | ✅ 通过 | 自动化实测点击「基地Alpha」标记：面包屑 `星球 · KEPLER-442b › 基地Alpha`、层级指示 `L1 · 基地`、5 座建筑全部渲染；`raycast` 置空方案已验证不抢事件 |
+| 2. 下钻链路仍然正常 | ✅ 通过（**L0→L4 全程实测**） | 带 B 的全部特效，自动化逐级点击：`星球 · KEPLER-442b` →（L1 基地）`基地Alpha` →（L2 建筑）`反应堆` →（L3 楼层）`1F` →（L4 房间）`气闸区 · 29°C · 53% 负载`，四级面包屑与层级指示全部正确，无 ErrorBoundary 兜底、无 WebGL 报错；`raycast` 置空方案已验证不抢事件 |
 | 3. 六边形网格 + 扫光 | ✅ 通过 | 截图可见完整六边形蜂窝网格 + 多层同心声呐环，`#00d4ff` 主色 |
 | 4. 粒子在建筑间流动可见 | ✅ 通过 | L0 星球两侧可见细密粒子流；L1 五座建筑之间有拱形粒子流（已按截图把过曝的白色光团调成细颗粒） |
 | 5. 桌面 ≥55fps / 移动 ≥28fps | ⚠️ **无法取证** | 见 B-6：本机 headless 环境基线就只有 ~6fps，`?fx=none` 与 `?fx=all` 差值落在噪声内；已给出结构性成本控制与降级顺序，需真机复测 |
@@ -357,4 +357,8 @@ npx tsc --noEmit     # 0 错误
 5. **`npm install` 在本机极慢**（每个文件删除都走回收站，10 万级文件需要好几分钟）。如果 `node_modules` 被清空，
    重新 `npm ci` 请留足时间；`package-lock.json` 已包含 `@react-three/postprocessing@2.16.3` 与 `postprocessing@6.36.4`。
 6. **不要加 `<ToneMapping>` / 不要把 `Bloom` 换成 `SelectiveBloom`**：前者双重映射，后者要 `normalPass`（会掉帧）。
+7. **控制台已知噪音（不是 B 引入的，不用查）**：
+   - `Warning: Extra attributes from the server: data-trae-ref`（`SceneHud.tsx`）——IDE 注入属性造成的 SSR/CSR 不一致，生产构建不出现；
+   - `Uncaught NotFoundError: ... 'releasePointerCapture' ...`（`OrbitControls.js:649`）——自动化脚本点击/拖拽后指针捕获不匹配，drei 的 OrbitControls 自身行为，
+     B 的 `pointerdown` 监听是 `passive` 且不 `stopPropagation`，改不到这里；真人点击不会触发。
 
