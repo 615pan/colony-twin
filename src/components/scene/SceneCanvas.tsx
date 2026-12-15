@@ -12,6 +12,8 @@ import { useDrillStore } from '@/store/useDrillStore';
 import ColonyScene from './ColonyScene';
 import CameraRig from '../camera/CameraRig';
 import SceneHud from './SceneHud';
+import Effects from '../effects/Effects';
+import Lighting from '../lighting/ColonyLights';
 
 export default function SceneCanvas() {
   const isTransitioning = useDrillStore((state) => state.isTransitioning);
@@ -38,7 +40,9 @@ export default function SceneCanvas() {
         <directionalLight position={[8, 12, 6]} intensity={2.2} color="#cfe8ff" />
         <directionalLight position={[-10, -6, -8]} intensity={0.8} color="#3b82f6" />
 
-        {/* FX_SLOT（角色B）：在下一行插入 <Effects /> */}
+        {/* FX_SLOT（角色B）：全息星球 / 粒子流 / 后处理 + 殖民地光照 */}
+        <Effects />
+        <Lighting />
         {/* --- B 关闭区 --- */}
 
         <ColonyScene />
