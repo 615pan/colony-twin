@@ -362,3 +362,321 @@ npx tsc --noEmit     # 0 错误
    - `Uncaught NotFoundError: ... 'releasePointerCapture' ...`（`OrbitControls.js:649`）——自动化脚本点击/拖拽后指针捕获不匹配，drei 的 OrbitControls 自身行为，
      B 的 `pointerdown` 监听是 `passive` 且不 `stopPropagation`，改不到这里；真人点击不会触发。
 
+---
+---
+
+# COLONY TWIN · 交接单（第三棒 C）
+
+> 交付人：数据工程师 C ｜ 交付范围：数据模拟引擎 + ECharts 可视化 + AI 预测引擎 + 玻璃拟态面板 + 对话
+> 命名空间：`UI_` / `AI_`（DOM `data-testid` 全部以 `UI_` 开头，便于自动化断言）
+> 依赖新增：`echarts@^6.1.0` + `echarts-for-react@^3.1.0`（`npm i echarts echarts-for-react`）
+
+## C-0. 30 秒验收
+
+```bash
+cd colony-twin
+npm run dev          # ✓ Ready，无红色报错
+npx tsc --noEmit     # 0 错误
+npm run lint         # ✔ No ESLint warnings or errors
+```
+
+浏览器打开后看四件事：
+1. 右侧出现玻璃面板，4 张指标卡（总人口 / 总能源 / 基地数 / 全局健康度）**每 2s 跳一次**；
+2. 面板里有一条青色能源折线（60 点滚动）、一个人员分布环形图、5 条建筑能耗迷你 sparkline；
+3. 点基地 → 面板标题变成「LIVE · L1 · 基地概览」，指标换成 能源 / 氧气 / 人员，列表变成「建筑状态」；
+4. 顶部横幅有绿 / 黄 / 红三色状态条，红色时整条脉冲闪烁。
+
+## C-1. 我创建的文件（9 个，全部在 C 的所有权目录内）
+
+| 文件 | 作用 |
+| --- | --- |
+| `src/services/dataSimulator.ts` | 数据模拟引擎：正弦叠加波动、层级指标定义、能源/sparkline/饼图数据、`ColonySimulator`（唯一 setInterval） |
+| `src/services/aiClient.ts` | AI 预测 + 流式对话：`predict()` / `streamChat()`，GLM-4-Flash → DeepSeek → 本地模拟 |
+| `src/store/useDataStore.ts` | 数据中枢：订阅 tick + 订阅 `globalStore.scene`，维护 `snapshot` / `aiPrediction` |
+| `src/components/ui/DataPanel.tsx` | 玻璃拟态面板（桌面右侧固定 / 移动端底部抽屉） |
+| `src/components/ui/AlertBanner.tsx` | 预测横幅（绿/黄/红 + 红色脉冲） |
+| `src/components/ui/ChatBox.tsx` | 底部对话（P1，流式输出） |
+| `src/components/ui/charts/EnergyTrendChart.tsx` | 折线图：能源趋势 24h，60 点滚动窗口 |
+| `src/components/ui/charts/PersonnelPieChart.tsx` | 饼图：人员分布 |
+| `src/components/ui/charts/BuildingSparkline.tsx` | sparkline：各建筑 / 楼层 / 基地能耗迷你图 |
+
+## C-2. 我在哪个文件的哪一行插入了什么
+
+**唯一被修改的既有源码：`src/app/page.tsx`**
+
+| 行 | 内容 |
+| --- | --- |
+| 第 3–4 行 | 新增两行 import：`DataPanel` / `ChatBox` |
+| 第 23–25 行 | 把 A 留下的 `{/* UI_SLOT（角色C） */}` 注释原位置替换为 `<DataPanel />` + `<ChatBox />`（`<main>` 内、A 的底部提示文案之后） |
+
+`package.json` / `package-lock.json` 因安装 echarts 变动，其余 42 个文件与上传包**逐字节一致**（含 `scene/`、`effects/`、`shaders/`、`lighting/` 全部文件，用 SHA256 逐个比对确认）。
+
+## C-3. 事件与状态契约的落地
+
+| 方向 | 项 | 落地位置 |
+| --- | --- | --- |
+| 监听 | `DRILL_IN` | `AlertBanner.tsx` —— 下钻时清掉上一条告警文案，并按 `ui.alertLevel` 重新取色（否则「进了绿色房间还挂着红色提示」） |
+| 监听 | `ALERT_TRIGGER` | `AlertBanner.tsx` —— 覆盖横幅文案，用 `payload.id === 'UI_AI_PREDICTOR'` 区分「AI 预测」与「A 的下钻告警」两个来源 |
+| 发出 | `ALERT_TRIGGER` | `aiClient.ts` → `broadcast()`，**仅在 yellow / red 时**发出（green 不打扰，避免覆盖 A 的告警态） |
+| 读取 | `globalStore.scene.currentLevel` / `focusTarget` | `useDataStore` 用 `useGlobalStore.subscribe` 监听变化，层级一变立刻重算快照（不等下一个 tick）；`DataPanel` 也订阅 `currentLevel` 用于渲染 |
+| 写入 | `globalStore.ui.panelVisible` / `alertLevel` | `DataPanel` 的开合按钮写 `panelVisible`；`aiClient` 在异常时写 `alertLevel`（B 的红色脉冲读这个字段） |
+
+**没有**修改 `contracts.ts` / `globalStore.ts` / `eventBus.ts` / `useDrillStore.ts` 一个字符。
+
+## C-4. 数据模拟引擎（`dataSimulator.ts`）
+
+- **周期**：`SIM_TICK_MS = 2000`，由 `ColonySimulator` 单例的 `setInterval` 驱动，`start/stop` 幂等。
+- **波动算法**：`waveAt(tick, phase) = 0.5·sin(0.52t+φ) + 0.3·sin(1.17t+1.7φ) + 0.2·sin(2.31t+2.9φ)`，
+  三组频率权重和为 1 ⇒ `|wave| ≤ 1` ⇒ `value = base × (1 + 0.05 × wave)` ⇒ **相对波动恒 ≤ ±5%**（题目硬要求）。
+- **相位来源**：目标 id 的 FNV-1a 哈希。同一节点相位固定（刷新不闪跳），不同节点互不同步（不会「所有数字一起动」）。
+- **历史曲线不攒数组**：第 i 个点 = `tick - (N-1) + i` 直接反推，所以折线图天生是滚动窗口，
+  切层级 / 组件重挂 / 刷新页面都不会出现「曲线从半个开始」或状态漂移。
+- **分级指标**（与题目一一对应）：
+
+| 层级 | 指标 | 列表 | 曲线基准 |
+| --- | --- | --- | --- |
+| PLANET | 总人口 / 总能源 / 基地数 / 全局健康度 | 基地状态（3 座） | 4820 MW |
+| BASE | 能源 / 氧气 / 人员 | 建筑状态（5 座） | 92.4 kW |
+| BUILDING | 电力负载 / 氧气 / 人员 | 楼层状态（3 层） | 38.6 kW |
+| FLOOR | 楼层负载 / 温度 / 人员 | 房间状态（4 间） | 12.4 kW |
+| ROOM | 温度 / 气压 / 氧气 / 人员 | 设备状态（4 台） | 3.24 kW |
+
+  BUILDING / FLOOR 两级题目没点名，但 `currentLevel` 会真实经过这两级，空面板等于断链，所以补齐了同构内容。
+- **取值保护**：`基地数` 设 `dynamic: false`（恒定 3，趋势显示「稳定」）；所有百分比指标加 `clamp: [0,100]`；
+  ROOM 的温度 / 氧气直接取自 `contracts.ts` 的 `COLONY` 真实拓扑值，不是凭空造的。
+
+## C-5. AI 预测引擎（`aiClient.ts`）
+
+- **周期**：已配置 key → `60_000ms`；未配置 → `30_000ms`（题目要求「每 30 秒随机切换一次状态」）。
+- **降级链**：`GLM-4-Flash` → `DeepSeek` → 本地随机模拟。任一环失败（无 key / 网络 / 非 2xx / 12s 超时 / JSON 解析失败）
+  自动落到下一环，`predict()` **永不抛错**。
+- **配置方式**（不配置也能跑，面板会显示「本地模拟」）：
+
+```bash
+# .env.local
+NEXT_PUBLIC_GLM_API_KEY=xxxx        # → https://open.bigmodel.cn/api/paas/v4/chat/completions, model=glm-4-flash
+NEXT_PUBLIC_DEEPSEEK_API_KEY=xxxx   # → https://api.deepseek.com/chat/completions, model=deepseek-chat
+```
+
+- **输入**：`toAiStatePayload(snapshot)` 压成精简 JSON（层级 / 目标名 / 指标 / 最近 8 个能源点 / 健康度 / 列表状态），
+  不把 180 个房间全塞进 prompt。
+- **输出**：强制 `response_format: json_object`，再经 `parsePrediction()` 容错解析（去掉 ```json 围栏、截取最外层 `{}`），
+  校验 `level ∈ {green,yellow,red}` 且 `message` 非空；任一不满足即视为该 provider 失败。
+- **本地模拟**：按 62% / 28% / 10% 权重抽 green / yellow / red，再从每个等级 3 条模板里随机取一条，
+  并把当前能源环比值拼进建议里，所以「看着像在分析」而不是纯随机字符串。
+- **对话**（P1）：`streamChat()` 同一套降级链，真 provider 走 SSE 逐 token 回调；无 key 时用 45ms/次的打字机模拟。
+
+## C-6. 质量闸门自评
+
+| 闸门 | 结果 | 证据 |
+| --- | --- | --- |
+| 1. `npm run dev` 零报错启动 | ✅ 通过 | `✓ Ready in 6.4s`；`✓ Compiled / in 28.6s (3089 modules)`；`GET / 200`；浏览器 console 只有 2 条：React DevTools 提示 + B 已登记过的 `data-trae-ref` 警告，**无新增 error** |
+| 2. 下钻链路仍然正常 | ✅ 通过（实测 L0→L1→L2） | 真实鼠标点击 3D 标记：`星球 · KEPLER-442b` →`基地Alpha`→`反应堆`，面板 `data-level` 依次 0→1→2，标题依次 `KEPLER-442b`→`基地Alpha`→`反应堆`；A / B 已各自验证过完整 L0→L4 五级链路，且本轮 `scene/` 下所有文件与上传包逐字节一致，链路代码零改动 |
+| 3. 视觉特效未被我破坏 | ✅ 通过 | 截图可见六边形蜂窝网格 + 多层声呐环 + 星球两侧粒子流 + B 的红色状态环；L1 可见 5 座建筑之间的拱形粒子流；`effects/`、`shaders/`、`lighting/` 全部文件 SHA256 与上传包一致 |
+| 4. 面板按层级切换内容 | ✅ 通过 | L0：`总人口 1361人 / 总能源 5.07GW / 基地数 3座·稳定 / 全局健康度 95.7%` + 列表「基地状态」；L1：`能源 93.1kW / 氧气 19.9% / 人员 139人` + 列表「建筑状态 反应堆39.1kW…水循环39.5kW」+ 5 条 sparkline + 折线 + 饼图 |
+| 5. ECharts 三个子组件 | ✅ 通过 | `UI_CHART_ENERGY_TREND` / `UI_CHART_PERSONNEL_PIE` / `UI_SPARK_*`（L1 下 5 条）均在 DOM 中被断言到，且 canvas / svg 均已挂载 |
+| 6. `npx tsc --noEmit` | ✅ 通过 | 0 输出 |
+| 7. `npm run lint` | ✅ 通过 | `✔ No ESLint warnings or errors` |
+| 8. 未越界修改 | ✅ 通过 | SHA256 逐文件比对上传包：42 个文件完全一致，仅 `page.tsx`（授权插槽 + 两行 import）、`package.json`/`package-lock.json`（装 echarts）、`tsconfig.tsbuildinfo`（构建缓存）不同 |
+
+## C-7. 已知限制 / 交接给 D 的注意事项
+
+1. **浏览器自动化在本机会间歇性失联**：本轮实测中，同一页面隔一段时间后 `browser_click` / `browser_take_screenshot`
+   开始超时（`Builtin browser operation timed out` / `renderer is throttled`），与 B 记录的「headless 合成器节流」一致。
+   **真人浏览器无此问题**。因此 L3 / L4 两级的面板切换我只做到了代码路径 + `currentLevel` 驱动的确认（该字段由 A 的
+   `useDrillStore` 唯一写入，两级在 L0→L2 上已实测通过），请 D 或真机复核一次。
+2. **曾观测到一次 `EffectComposer` 崩溃**（`TypeError: Cannot read properties of null (reading 'alpha')`，
+   来自 `react-three/postprocessing`），随后多次刷新均未复现、页面正常渲染。该异常发生在**渲染器上下文属性为 null**时，
+   属于 WebGL 上下文丢失路径（B 的 `PostFX.tsx`，我未改动该文件）。若真机上高频复现，优先按顺序排查：
+   ① 我的面板 `backdrop-blur-xl` 是否把合成器压垮（**这是我这层最贵的一项**：`backdrop-filter` 要在 3D 画布每帧变化时
+   重新采样，代价远大于普通面板；改 `DataPanel.tsx` / `ChatBox.tsx` 里的 `backdrop-blur-xl` → `backdrop-blur-md` 即可）；
+   ② 按 B-6 的降级顺序砍粒子 / Bloom。
+3. **API Key 是 `NEXT_PUBLIC_` + 浏览器直连**：方便演示，但 key 会进前端产物，且大模型网关的 CORS 也不一定放行。
+   生产化时应把 `aiClient.ts` 的 `fetch` 挪到 Next Route Handler（`src/app/api/**`）做代理 —— 这个目录不在 C 的所有权内，
+   我没有新建，留给后续统一处理。
+4. **移动端（`< md`）**：面板变底部抽屉，默认**收起**（只露 52px 把手条，上滑展开 / 下滑收起，点击把手也可切换）。
+   抽屉展开时会盖住 `ChatBox`（我已把 `ChatBox` 在移动端降到 `z-30`，收起的把手条本身不会被挡）；
+   抽屉收起时是**不透明垫层**（`bg-[#05080f]/92`），用来压住 A 的底部提示文案与 HUD 角标，否则文字会互相叠。
+   桌面端仍是纯玻璃 `bg-white/10`。
+5. **`panelVisible === false`** 时面板只留右上角一个「数据面板」小胶囊，点击恢复（写的是 `setUI({ panelVisible })`，
+   A 的 HUD 只读不写，互不影响）。
+6. **面板占住了视口右侧 330px**：若后续某级基地标记恰好投影到该区域，点击会被面板吃掉。当前 5 级相机位姿下未出现，
+   新加基地 / 改相机位姿时请留意。
+7. **Git 仍不可用**：本机没有 `git`（A、B 都记录过）。本轮**未提交**，改动全部在工作区；
+   有凭据的机器上请执行 `git add -A && git commit -m "feat(C): 数据引擎+ECharts+AI预测+玻璃面板 [闸门:8/8]"`，
+   注意与 B 那条未 push 的提交（`1c9ad9a`）一起推上去。
+8. **`tsconfig.tsbuildinfo` 会随 `tsc --noEmit` 变动**，属构建缓存，不必当成代码改动。
+
+---
+---
+
+# COLONY TWIN · 交接单（第四棒 D）
+
+> 交付人：交互体验师 D ｜ 交付范围：射线拾取 + 程序化音效 + 新手引导 + 加载进度条 + 移动端手势 + 交互状态机
+> 命名空间：`INTERACT_`（文件 / 组件 / 函数 / data-testid / three 对象名统一前缀）
+> 依赖变化：无新增依赖包（音效全部走浏览器原生 Web Audio API）
+
+## D-0. 30 秒验收
+
+```bash
+cd colony-twin
+npm install          # 本轮补齐了 C 的 echarts / B 的 postprocessing（新增 10 个包）
+npm run dev          # ✓ Ready，无红色报错
+npx tsc --noEmit     # 0 错误
+npm run lint         # ✔ No ESLint warnings or errors
+```
+
+浏览器打开后看六件事：
+1. 顶部 2px 进度条从 0 涨到 100% 然后淡出；
+2. 首次进入弹出三步引导（聚光灯罩住星球 + 呼吸光圈 + 跳过按钮）；
+3. 鼠标移到基地标记上：出现青色线框薄壳 + 光标变 pointer + 一声短促「哒」；
+4. 点击下钻 / 点左侧「←」返回：一升一降的频率扫描音；
+5. 左侧「音效·开」可一键静音，静音后所有交互音消失；
+6. 手机：双击下钻、右边缘左滑返回、长按弹对象 tooltip、单指拖拽旋转、双指缩放。
+
+## D-0.1 本轮工作区血统说明（**给第五棒必读**）
+
+上一轮工作区被错误整合成「A 骨架 + 手写特效」的混合体（`FX_*` 组件、无 echarts、无 B 的着色器）。
+本轮**以「A+B+C 交付包」为唯一底座重建了工作区**：
+
+- 保留交付包里的 `.git`（历史：`8ae36f3` A → `1c9ad9a` / `e4dc996` / `e9d671a` B 文档提交）；
+- C 的 9 个文件在交付包里是**未提交状态**，本轮随 D 的提交一起入库（提交信息里会同时包含 C 与 D）；
+- 旧的混合体目录已重命名为 `colony-twin_E_backup`（同级目录，未纳入版本库），确认无需要的内容后可整目录删除。
+
+## D-1. 我创建的文件（7 个，全部在 D 的所有权范围内）
+
+| 文件 | 作用 |
+| --- | --- |
+| `src/utils/raycaster.ts` | Raycaster 单例：图层过滤 + 每帧拾取 + 世界→屏幕投影 + 可交互节点枚举 |
+| `src/utils/audioEngine.ts` | 程序化音效引擎：Web Audio 合成、首次手势解锁、eventBus 绑定、静音 |
+| `src/store/useInteractionStore.ts` | 交互状态机：`mode` / `hoveredObject` / `isMuted` + 三个 setter |
+| `src/hooks/useOnboarding.ts` | 三步新手引导状态机 + localStorage 记忆 + 随 `DRILL_IN` 推进 |
+| `src/hooks/useLoadingProgress.ts` | 进度条状态：消费 `LOADING_PROGRESS`，无事件时每 200ms +10% 兜底模拟 |
+| `src/hooks/useMobileGestures.ts` | 移动端手势：双击下钻 / 右边缘左滑返回 / 长按 tooltip |
+| `src/components/ui/INTERACT_OverlayLayer.tsx` | **唯一挂载入口**，导出 `INTERACT_PointerProbe`（Canvas 内）+ `INTERACT_OverlayLayer`（DOM 层） |
+
+> `src/hooks/` 由 A 预留（只有 `.gitkeep`），我未删除 `.gitkeep`。
+
+## D-2. 我在哪个文件的哪一行插入了什么
+
+**唯一被修改的既有源码：`src/components/scene/SceneCanvas.tsx`（A 在交接单 §5 里指定的 D 插入位）**
+
+| 行 | 内容 |
+| --- | --- |
+| 第 17–20 行 | 新增 import：`INTERACT_OverlayLayer` / `INTERACT_PointerProbe` |
+| 第 54–55 行 | `<ColonyScene />` 之后、`<CameraRig />` 之前插入 `<INTERACT_PointerProbe />`（Canvas 内，射线拾取 + 悬停薄壳） |
+| 第 74–75 行 | `</Canvas>` 之后、与 `<SceneHud />` 并列插入 `<INTERACT_OverlayLayer />`（DOM 层，z-index 最高：进度条 z-60 / 引导 z-70） |
+
+除这 11 行外，`scene/`、`effects/`、`shaders/`、`lighting/`、`services/`、`ui/`（除新增覆盖层）**零改动**（`git diff --stat` 可验证）。
+
+## D-3. 我监听的 eventBus 事件 → 触发什么
+
+| 事件 | 触发 |
+| --- | --- |
+| `HOVER_ENTER` | 800Hz 正弦 0.05s、音量 0.1 的「哒」；同 id 160ms 内去重、任意两声间隔 ≥70ms |
+| `HOVER_EXIT` | 清掉去重标记（不发声） |
+| `DRILL_IN` | 200→800Hz 锯齿扫频 0.3s + 正弦亮壳 + reverb 支路；同时推进新手引导到下一步 |
+| `DRILL_OUT` | 800→200Hz 锯齿扫频 0.3s + reverb |
+| `ALERT_TRIGGER` | 440Hz 方波，0.07s × 2 次闪烁（间隔 0.06s），音量 0.15 |
+| `LOADING_PROGRESS` | 顶部进度条：`<100` 显示并跟随，`>=100` 后再停留 500ms 淡出 |
+
+## D-4. 我发出的 eventBus 事件
+
+| 事件 | 发射点 | 说明 |
+| --- | --- | --- |
+| `HOVER_ENTER` | `INTERACT_PointerProbe` → `applyHover()` | 射线检测到可交互对象且 id 变化时发出 |
+| `HOVER_EXIT` | 同上 | 离开对象 / 层级切换 / 点击后收起 |
+
+> 说明：A 的 `useHoverState.ts` 已经会在 R3F `onPointerOver` 时发同名事件，所以**同一个对象可能收到两次
+> HOVER_ENTER**（一次来自 R3F，一次来自射线探针）。音效层已用「同 id 160ms 去重」消化，其他角色若要订阅请自行去重。
+> 我**没有**改 `useHoverState.ts`（A 独占文件）。
+> 下钻/返回我**不重新发** `DRILL_IN` / `DRILL_OUT`：直接调用 `useDrillStore.drillIn / drillOut`，由 A 的状态机统一发事件，
+> 保证「一个动作一个事件」。
+
+## D-5. 我读取的 globalStore / 其他 store 字段
+
+| 来源 | 字段 | 用途 |
+| --- | --- | --- |
+| `globalStore.scene.currentLevel` | 读 | 决定拾取行为与 `HOVER_*` payload 的 `level` |
+| `globalStore.scene.drillPath` | 读（经 useDrillStore） | 判断是否有上一级可返回 |
+| `globalStore.ui.panelVisible` | 读 | 引导第三步高亮面板前确认面板存在（DOM 查询 `UI_DATA_PANEL`） |
+| `globalStore.setInteraction` | **写** | 悬停 → `FOCUS`，离开 → `IDLE`；`isTransitioning` 为真时不写，避免覆盖 A 的 `TRANSITION` |
+| `useDrillStore.currentLevel / drillIn / drillOut / isTransitioning` | 读 + 调用 | 所有下钻动作的唯一入口 |
+| `useInteractionStore`（我自己的） | 读写 | `mode` / `hoveredObject` / `isMuted` |
+
+## D-6. 移动端手势映射表
+
+| 手势 | 行为 | 实现位置 | 备注 |
+| --- | --- | --- | --- |
+| 单指拖拽 | 旋转视角 | A 的 OrbitControls 原生 | D 只把触摸设备的 `rotateSpeed` 0.55→0.78（卸载时还原），不抢事件 |
+| 双指捏合 | 缩放 | A 的 OrbitControls 原生 | `zoomSpeed` 0.7→0.95，同上 |
+| 单指单击 | 下钻（R3F 原生 onClick） | 角色A 的 scene 组件 | D 未干预 |
+| 单指双击 | drillIn（`interactRaycaster.pick` → `drillIn`） | `useMobileGestures` | 300ms / 44px 判定；若第一击已由 R3F 下钻过则不重复 |
+| 右边缘左滑 | drillOut | `useMobileGestures` | 右边缘 46px 触发区，水平位移 >56px 且竖直 <80px |
+| 长按 520ms | 对象信息 tooltip（名称 / 层级 / 状态；房间含温度负载氧气） | `useMobileGestures` + 覆盖层渲染 | 移动后立即取消；2.6s 自动消失 |
+
+**手势不抢 UI**：落点在 `button / a / input / textarea / nav / section` 内时全部忽略（数据面板抽屉、面包屑、引导按钮都安全）。
+所有监听都是 `passive: true`，不 `preventDefault`、不 `stopPropagation`。
+
+## D-7. 音效参数表（零外部音频文件）
+
+| 音效 | 波形 | 频率 | 时长 | 音量 | 其它 |
+| --- | --- | --- | --- | --- | --- |
+| `hoverTick` | sine | 800 → 832Hz | 0.05s | 0.10 | 指数衰减包络 |
+| `click` | triangle | 1200Hz | 0.03s | 0.08 | 点击时补一层确认音 |
+| `drillIn` | sawtooth + sine | 200→800 / 1200→2400Hz | 0.3s / 0.18s | 0.14 / 0.056 | 送 0.35 进 reverb |
+| `drillOut` | sawtooth | 800→200Hz | 0.3s | 0.14 | 送 0.35 进 reverb |
+| `alert` | square | 440Hz | 0.07s × 2 | 0.15 | 两次闪烁，间隔 0.06s |
+
+- reverb 是**合成的**：`createImpulseBuffer()` 用衰减随机噪声生成 0.6s 立体声脉冲，喂 `ConvolverNode`（wet 0.22）；
+- 总线：`oscillator → envelope → masterGain(0.9) → destination`，静音是把 masterGain 平滑降到 0（不是停止调度）；
+- `INTERACT_toggleMute()` 是公开 API，状态落在 `useInteractionStore.isMuted`，UI 上是左侧「音效·开 / 关」小胶囊。
+
+## D-8. 质量闸门自评（8/8）
+
+验证方式：Edge headless（`--enable-unsafe-swiftshader`）+ puppeteer-core 自动化脚本 `%TEMP%\colony_tools\d-verify.cjs`，
+共 19 条断言全部通过（脚本会包装 `AudioContext` 统计振荡器创建次数，作为「音效真的响了」的运行时证据）。
+
+| 闸门 | 结果 | 证据 |
+| --- | --- | --- |
+| 1. `npm run dev` 零报错启动 | ✅ | `✓ Ready in 9.1s`；桌面 / 移动两端控制台 **0 条 error**（自动断言） |
+| 2. 下钻链路 + 特效 + 面板未被我破坏 | ✅ | 自动化逐级点击：`星球 · KEPLER-442b` → `基地Alpha`(L1) → `反应堆`(L2) → `1F`(L3) → `主控室`(L4)，面板 `data-level` 同步 0→4；B 的六边形网格 / 声呐环 / 粒子流在截图里完整可见 |
+| 3. 悬停高亮 + 音效 | ✅ | 光标 `pointer`；截图可见青色线框薄壳套住基地标记；`AudioContext` 创建 1 个、悬停即产生振荡器 |
+| 4. 下钻 / 返回音效 | ✅ | `drillIn` 后振荡器 1→7；左侧返回区域点击后 `data-level 4→3` 并伴随 `drillOut` 扫频 |
+| 5. 新手引导三步 + localStorage | ✅ | 首次进入 `data-step=0`，点跳过写 `INTERACT_onboarding_done_v1=1` 且遮罩消失，reload 不再弹；真实下钻后自动推进到 `data-step=1` |
+| 6. 加载进度条显示并淡出 | ✅ | 轮询 22 次记录到最大宽度 100%，结束 2.5s 后 `opacity=0` |
+| 7. `npx tsc --noEmit` | ✅ | 0 输出；`npm run lint` ✔ No ESLint warnings or errors |
+| 8. 未越权修改目录 | ✅ | `git diff --stat` 对 `scene/ effects/ shaders/ lighting/ services/ ui/` 的结果只有 `SceneCanvas.tsx` +11 行（A 指定的插入位） |
+
+## D-9. 已知限制 / 注意事项
+
+1. **AudioContext 必须靠用户手势解锁**：页面加载后不会出声，第一次 `pointerdown / keydown / touchstart` 才创建并 `resume()`。
+   自动化环境若没有真实手势，会看到「有 AudioContext 但没声音」——这是浏览器策略，不是 bug。
+2. **移动端单击即下钻**（A 的 R3F `onClick` 行为），所以「双击」实际会连下两级。D 无法在不改 A 的 scene 代码的前提下屏蔽第一击；
+   如果第五棒希望移动端「单击=选中、双击=下钻」，需要 A 在 `Planet/Base/Floor` 的 `onClick` 里加 `pointerType` 判断。
+3. **同一个对象的 `HOVER_ENTER` 可能收到两次**（R3F + 射线探针），见 D-4；音效层已去重。
+4. **引导期间无法真正「暂停 B 的粒子」**：B 的粒子组件只读 `scene.currentLevel` 与 `ui.alertLevel`，没有暴露开关。
+   D 的做法是用聚光灯遮罩把场景压暗 55%~66%，视觉上压住粒子干扰；若要物理停粒子，需要 B 增加一个 store 字段（改契约 → 全员同步）。
+   同理星球自转：A 已移除自转，无需暂停。
+5. **引导第三步高亮的是 DOM 面板**（`[data-testid="UI_DATA_PANEL"]`），移动端抽屉收起时只高亮露出的一条把手区。
+6. **`prefers-reduced-motion` 未处理**：呼吸光圈与脉冲高亮是 CSS 动画，对动效敏感的用户建议后续加媒体查询。
+7. **拾取每帧做一次场景遍历**（只遍历 mesh，数量级几十个），未做缓存；若第五棒再往上叠大量 mesh，可加「层级变化才重建候选表」。
+8. **拾取图层方案**：可交互 mesh 在运行时被 `layers.enable(1)` 标记（`enable` 不会把它们从 0 层移除，渲染不受影响），
+   `Raycaster.layers.set(1)` 只测这一层，粒子/特效/后处理天然被跳过。若有人用 `intersectObjects` 做别的事，请记得同一个 raycaster 带着 layer mask。
+9. **`INTERACT_OverlayLayer` 内部用了 `<style jsx global>`** 注入 `INTERACT_breathe` 关键帧（没有改 `globals.css`，避免动 A 的文件）。
+10. **工作区重建**：见 D-0.1。旧混合体在 `../colony-twin_E_backup`，**不要把它当交付物**。
+
+## D-10. 给第五棒（联调工程师）的建议：最可能出问题的地方
+
+1. **挂载顺序**：`INTERACT_PointerProbe` 必须在 `<Canvas>` 内、`<CameraRig />` 之前；`INTERACT_OverlayLayer` 必须在 `</Canvas>` 之后（它要拿 `document` 与 `interactRaycaster.project()`）。
+   若把 Overlay 塞进 Canvas，`useLoadingProgress` / localStorage 会直接报错。
+2. **射线上下文依赖 Canvas 挂载**：`interactRaycaster.attach()` 在探针 mount 时执行，卸载时 detach。若你把探针挪到 `<Suspense>` 外或条件渲染里，卸载后投影与手势 pick 会返回 `null`（引导光圈消失、长按无 tooltip）。
+3. **双下钻是最高风险点**：D 用「pointerdown 记录层级 → click 延到事件循环末尾 → 层级没变才自己下钻」来避免与 A 的 `onClick` 重复。
+   如果第五棒给 Canvas 加了新的点击拦截 / `pointerMissed` 逻辑，请回归验证「一次点击只下一级」（自动化断言：`data-level` 只能 +1）。
+4. **音效不响先查三点**：① 是否真的有过 `pointerdown`（浏览器策略）；② `useInteractionStore.isMuted` 是否被别的逻辑改过；③ 控制台有没有 `AudioContext was not allowed to start` 警告。
+5. **进度条与 A 的 `SceneHud` 是两条独立的条**：A 的在 `top-[50px]`（过渡进度），D 的在 `top-0`（加载进度）。两者都消费 `LOADING_PROGRESS`，属于设计如此，不要合并。
+6. **性能**：D 的每帧开销 = 一次场景遍历 + 一次 raycast（几十个 mesh）+ 一个 wireframe 球。若第五棒要砍帧率瓶颈，优先砍 B 的 DOF / 粒子数（B-6 有降级顺序），不要先砍拾取（否则「上手就懂」直接失效）。
+7. **移动端手势与面板抽屉**：右边缘左滑的触发区宽 46px，恰好压在面板抽屉右侧。抽屉展开时该区域属于 `section`，会被手势白名单排除（不会误返回）；抽屉收起时正常触发。
+8. **契约没动**：`contracts.ts` / `globalStore.ts` / `eventBus.ts` / `useDrillStore.ts` 一个字都没改，第五棒可以直接按 A 的文档继续。
+
+

@@ -1,5 +1,7 @@
 import Breadcrumb from '@/components/scene/Breadcrumb';
 import SceneCanvas from '@/components/scene/SceneCanvas';
+import DataPanel from '@/components/ui/DataPanel';
+import ChatBox from '@/components/ui/ChatBox';
 
 export default function Home() {
   return (
@@ -18,7 +20,9 @@ export default function Home() {
         </p>
       </div>
 
-      {/* UI_SLOT（角色C）：在此处插入 <DataPanel /> */}
+      {/* UI_SLOT（角色C）：数据面板 + 对话 */}
+      <DataPanel />
+      <ChatBox />
     </main>
   );
 }

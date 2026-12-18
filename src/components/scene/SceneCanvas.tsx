@@ -14,6 +14,10 @@ import CameraRig from '../camera/CameraRig';
 import SceneHud from './SceneHud';
 import Effects from '../effects/Effects';
 import Lighting from '../lighting/ColonyLights';
+import {
+  INTERACT_OverlayLayer,
+  INTERACT_PointerProbe,
+} from '../ui/INTERACT_OverlayLayer';
 
 export default function SceneCanvas() {
   const isTransitioning = useDrillStore((state) => state.isTransitioning);
@@ -46,6 +50,10 @@ export default function SceneCanvas() {
         {/* --- B 关闭区 --- */}
 
         <ColonyScene />
+
+        {/* INTERACT_SLOT（角色D）：射线拾取探针 + 悬停高亮壳 */}
+        <INTERACT_PointerProbe />
+
         <CameraRig />
 
         <OrbitControls
@@ -62,6 +70,9 @@ export default function SceneCanvas() {
       </Canvas>
 
       <SceneHud />
+
+      {/* INTERACT_SLOT（角色D）：加载进度条 + 新手引导 + 手势 tooltip（DOM 层，z-index 最高） */}
+      <INTERACT_OverlayLayer />
     </>
   );
 }
