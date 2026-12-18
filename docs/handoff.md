@@ -543,6 +543,15 @@ npm run lint         # ✔ No ESLint warnings or errors
 - C 的 9 个文件在交付包里是**未提交状态**，本轮随 D 的提交一起入库（提交信息里会同时包含 C 与 D）；
 - 旧的混合体目录已重命名为 `colony-twin_E_backup`（同级目录，未纳入版本库），确认无需要的内容后可整目录删除。
 
+**提交与推送记录（本轮已实际执行）**
+
+```
+da7a109 feat(D): 射线拾取+程序化音效+新手引导+手势适配 [闸门: 8/8通过]
+git push origin master → 8ae36f3..da7a109  master -> master   ✅ 成功
+```
+
+也就是说远端 `615pan/colony-twin` 现在已包含 A、B、C（一并入库）、D 四棒的全部代码；第五棒 `git pull` 即可拿到完整底座。
+
 ## D-1. 我创建的文件（7 个，全部在 D 的所有权范围内）
 
 | 文件 | 作用 |
